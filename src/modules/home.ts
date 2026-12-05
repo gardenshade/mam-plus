@@ -39,7 +39,7 @@ class GiftNewest implements Feature {
      */
     private async _homePageGifting() {
         this._trimGiftList();
-        
+
         // Wait for the container to render to avoid the empty array race condition
         await Check.elemLoad('#newestMembers');
 
@@ -47,7 +47,7 @@ class GiftNewest implements Feature {
         const syncState = () => {
             const container = document.querySelector('#newestMembers');
             if (!container) return;
-            
+
             const historyStr = String(GM_getValue('mp_lastNewGifted') || '');
             const history = historyStr.split(',');
             const members = Array.from(container.getElementsByTagName('a'));
@@ -55,7 +55,7 @@ class GiftNewest implements Feature {
             members.forEach((member) => {
                 const id = Util.endOfHref(member);
                 member.setAttribute('class', `mp_refPoint_${id}`);
-                
+
                 // Exact match checking and gold color override
                 if (history.includes(id) && !member.classList.contains('mp_gifted')) {
                     member.classList.add('mp_gifted');
@@ -67,7 +67,7 @@ class GiftNewest implements Feature {
 
         // Run initial sync
         syncState();
-        
+
         // Watch for MAM's native AJAX refresh button
         Check.elemObserver('#newestMembers', syncState);
 
@@ -96,7 +96,7 @@ class GiftNewest implements Feature {
         // Vertical alignment fix for input
         giftAmounts.style.height = '22px';
         giftAmounts.style.boxSizing = 'border-box';
-        
+
         // append input to footer
         footerWrapper.appendChild(giftAmounts);
 
@@ -118,7 +118,7 @@ class GiftNewest implements Feature {
                 // DYNAMIC FETCH: Get fresh container in case it was refreshed
                 const container = document.querySelector('#newestMembers');
                 if (!container) return;
-                
+
                 syncState();
                 const members = Array.from(container.getElementsByTagName('a'));
                 const statusMsg = document.getElementById('mp_giftAllMsg')!;
@@ -128,27 +128,27 @@ class GiftNewest implements Feature {
                 for (const member of members) {
                     if (!member.classList.contains('mp_gifted')) {
                         statusMsg.innerText = 'Sending...';
-                        
+
                         const userName = member.innerText.trim();
                         const url = `https://www.myanonamouse.net/json/bonusBuy.php?spendtype=gift&amount=${giftFinalAmount}&giftTo=${userName}`;
-                        
+
                         if (firstCall) {
                             firstCall = false;
                         } else {
                             await Util.sleep(3000);
                         }
-                        
+
                         const jsonResult: string = await Util.getJSON(url);
                         if (MP.DEBUG) console.log('Gift Result', jsonResult);
-                        
+
                         const res = JSON.parse(jsonResult);
-                        
+
                         // "Adopt" if success OR if they are already maxed out for the day
                         if (res.success || (res.error && res.error.includes('daily cap'))) {
                             member.classList.add('mp_gifted');
                             const span = member.querySelector('span');
                             if (span) span.style.color = 'rgb(187, 170, 119)';
-                            
+
                             const id = Util.endOfHref(member);
                             const h = String(GM_getValue('mp_lastNewGifted') || '');
                             GM_setValue('mp_lastNewGifted', id + (h ? ',' + h : ''));
@@ -226,9 +226,9 @@ class GiftNewest implements Feature {
         messageSpan.style.display = 'inline-flex';
         messageSpan.style.alignItems = 'center';
         messageSpan.innerText = 'BP: ' + bonusPointsAvail.trim();
-        
+
         footerWrapper.appendChild(messageSpan);
-        
+
         console.log(`[M+] Adding gift new members button to Home page...`);
     }
 
@@ -305,7 +305,7 @@ class GiftNewest implements Feature {
                     if (res.success || (res.error && res.error.includes('daily cap'))) {
                         member.innerText += ' ✅';
                         member.classList.add('mp_gifted');
-                        
+
                         const id = Util.endOfHref(member);
                         const h = String(GM_getValue('mp_lastNewGifted') || '');
                         GM_setValue('mp_lastNewGifted', id + (h ? ',' + h : ''));
@@ -376,7 +376,7 @@ class GiftNewest implements Feature {
                 const checkbox = label.querySelector('input[type="checkbox"]') as HTMLInputElement;
 
                 if (!member.classList.contains('mp_gifted') && !checkbox.checked) {
-                    checkbox.checked = true;  
+                    checkbox.checked = true;
                     count++;
                     if (count >= 100) break;
                 }
@@ -558,4 +558,129 @@ class HideNews implements Feature {
     get settings(): CheckboxSetting {
         return this._settings;
     }
+}
+
+// From torSearch.js
+declare function requestRowHTML(row: any): HTMLElement;
+// From site.js
+declare function addSort(sortType: string, sortDirection: string, showSort?: boolean, currentSort?: string): string;
+declare function alertBox(title: string, text: string, width?: number): void;
+
+/**
+ * ### Adds Latest Requests to the home page
+ */
+class LatestRequests implements Feature {
+  private _settings: CheckboxSetting = {
+      scope: SettingGroup.Home,
+      title: 'showLatestRequests',
+      type: 'checkbox',
+      desc: 'Add Latest Requests to the homepage',
+  };
+  private _tar: string = '#fpTor';
+
+  constructor() {
+      Util.startFeature(this._settings, this._tar, ['home']).then((t) => {
+          if (t) {
+              this._init();
+          }
+      });
+  }
+
+  private async _init() {
+      // Add below #fpTor
+      const fpTor = document.querySelector(this._tar);
+      const container = fpTor.parentElement;
+
+      const mpFpReq = this._buildBlock();
+
+      // NOTE: Given the flexbox that the frontpage torrents resides in we need to
+      // hold the same order and be later in the code to be appended properly
+      mpFpReq.style.order = window.getComputedStyle(fpTor).order;
+
+      container.appendChild(mpFpReq)
+      await this._hydrateResults();
+
+      console.log('[M+] Add Latest Releases to the home page!');
+  }
+
+  private async _hydrateResults() {
+    const table = document.querySelector<HTMLTableElement>('#mp_search');
+    const tBody = table.tBodies[0];
+    tBody.innerText = 'LOADING SEARCH FOR REQUESTS';
+
+    const data = await this._fetchRequests();
+
+    tBody.innerHTML = this._buildResultsTable(data);
+  }
+
+  private async _fetchRequests() {
+    const response = await fetch('/tor/json/search.php', {
+        method: 'POST',
+        body: new URLSearchParams({ perPage: '5', searchType: 'Requests' }),
+        credentials: 'include',
+    });
+    if (!response.ok) {
+        alertBox('Error', 'Failed to fetch latest requests');
+        throw new Error('Failed to fetch latest requets');
+    }
+    return await response.json();
+  }
+
+  private _buildResultsTable(data: any) {
+    return data.data.map((value) => {
+        value.isTextMedia = false;
+        value.dualMedia = false;
+        return requestRowHTML(value);
+    }).join('');
+  }
+
+  private _buildBlock() {
+      // Copies the shape of the "Latest Torrents" block
+      const mpFpReq = document.createElement("div");
+      mpFpReq.id = "mp_fpReq";
+      mpFpReq.style.minWidth = "810px";
+      mpFpReq.style.maxWidth = "810px";
+      mpFpReq.classList.add("blockCon");
+      mpFpReq.innerHTML = `
+          <div class="blockHead">
+            <div class="blockHeadCon">
+              <h4>Last Requests <a id="mp_latestRequestRefresh" class="cursor"><img class="invertBlue" src="/pic/refresh.svg" alt="refresh"></a></h4>
+            </div><div class="bHi"></div>
+          </div>
+          <div class="blockBody"><div class="blockBodyCon left" id="mp_fp_lr">
+            <form id="mp_reqSearch">
+              <input type="hidden" name="searchType" value="Requests">
+              <input type="hidden" name="perPage" value="5">
+            </form>
+            <div id="mp_fp_lr_ssr"></div>
+          </div></div>
+          <div class="blockFoot"></div>`.trim();
+
+      mpFpReq.querySelector("#mp_fp_lr_ssr").innerHTML =
+          '<table class="newTorTable" id="mp_search"><thead><tr>\n'
+          + '<th></th>\n'
+          + '<th>&nbsp;</th>\n'
+          + '<th>'
+          + addSort('title', 'Asc', false, undefined) + 'Title' + addSort('title', 'Desc', false, undefined) + '<br/>'
+          + addSort('release', 'Asc', false, undefined) + 'Released' + addSort('release', 'Desc', false, undefined) + '<br/>'
+          + '</th>\n'
+          + '<th>'
+          + addSort('date', 'Asc', false, undefined) + 'Requested' + addSort('date', 'Desc', false, undefined) + '<br/>'
+          + addSort('votes', 'Asc', false, undefined) + 'Votes' + addSort('votes', 'Desc', false, undefined) + '<br/>'
+          + addSort('fill', 'Asc', false, undefined) + 'Fill' + addSort('fill', 'Desc', false, undefined)
+          + '</th>\n'
+          + '</tr></thead><tbody></tbody></table>';
+
+      const refresh = mpFpReq.querySelector<HTMLButtonElement>("#mp_latestRequestRefresh");
+      refresh?.addEventListener("click", () => {
+        void this._hydrateResults();
+      });
+
+      return mpFpReq;
+  }
+
+  // This must match the type selected for `this._settings`
+  get settings(): CheckboxSetting {
+      return this._settings;
+  }
 }
