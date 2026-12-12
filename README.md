@@ -1,3 +1,8 @@
+# This repo has moved to Codeberg. Please direct all new comments, bug reports, feature requests, and pull requests to the new location.
+[<img width="200" alt="mamplus-on-codeberg" src="https://github.com/user-attachments/assets/1a47bea6-31cb-4aed-8482-2ef5b200f49a" />](https://codeberg.org/gardenshade/mam-plus)
+
+
+
 # MAM+
 
 ![GitHub tag (latest SemVer)](https://img.shields.io/github/v/tag/gardenshade/mam-plus?label=version)
