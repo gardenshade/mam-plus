@@ -54,6 +54,8 @@ class InitFeatures {
         new RatioProtectL3();
         new RatioProtectMin();
 
+        new LatestRequests();
+
         // Initialize Shoutbox functions
         new PriorityUsers();
         new PriorityStyle();
